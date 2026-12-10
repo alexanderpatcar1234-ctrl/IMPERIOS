@@ -1,0 +1,9 @@
+{
+  "name": "reino-de-lobos",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Juego RTS lateral Reino de Lobos",
+  "scripts": {
+    "start": "python -m http.server 5500"
+  }
+}
