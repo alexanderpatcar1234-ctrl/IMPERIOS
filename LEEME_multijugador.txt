@@ -1,0 +1,28 @@
+CASTLES AT WAR (por Alexander) - MULTIJUGADOR
+
+PARA JUGAR EN LA MISMA RED (LAN / mismo wifi)
+1. Instala Node.js (nodejs.org, versión LTS) en la PC que hará de servidor.
+2. Deja toda la carpeta del juego junta: server.js, package.json, index.html, css/ y js/.
+3. Abre una terminal en esa carpeta (en VS Code: Terminal > Nuevo terminal) y escribe:
+      npm install        (solo la primera vez)
+      npm start
+4. La terminal muestra algo como:  Tus amigos (LAN): http://192.168.1.20:3000
+5. Todos (tú también) abren ESA dirección en el navegador.
+6. Menú principal > MULTIJUGADOR. Todos escriben su nombre y el mismo código de sala.
+   Si dejas "localhost:3000" en Servidor, tus amigos deben cambiarlo por la IP que salió en la terminal.
+7. El primero que entra es el anfitrión y elige: 1 vs 1, 2 vs 2, 3 vs 3 o Todos contra todos,
+   y si los puestos vacíos se rellenan con bots.
+8. En la sala se ve la lista de conectados con tu ping. Cada amigo que entra aparece con "… Esperando"
+   y pulsa "Estoy listo" (pasa a "✔ Listo"). Cuando todos están listos, el anfitrión pulsa "Empezar partida".
+9. En la sala hay un chat para hablar con tus amigos, y el anfitrión puede expulsar a alguien con "Expulsar".
+
+Si tus amigos no pueden entrar: permite Node.js en el Firewall de Windows (redes privadas).
+
+PARA JUGAR POR INTERNET (después)
+El mismo server.js sirve. Súbelo a un hosting que corra Node (Render, Railway, un VPS...),
+y comparte la dirección que te den. No hay que cambiar el juego.
+
+NOTAS
+- Todos deben usar la misma versión del juego (los mismos archivos).
+- Los trucos (Enter) solo funcionan en el modo de un jugador.
+- Si alguien se desconecta, un bot toma su lugar.
