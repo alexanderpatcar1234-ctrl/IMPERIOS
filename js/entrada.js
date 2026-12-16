@@ -36,11 +36,14 @@ ui.addEventListener('mousedown', ev => {
   audio(); mpos(ev);
   if (S.mode === 'menu') { if (ev.button === 0) menuClick(); return; }
   if (S.mode === 'story') { if (ev.button === 0) storyNext(); return; }
-  if (S.mode === 'over') { const i = overlayHit(2); if (i === 0) { if (S.online) backToRoom(); else restart(); } else if (i === 1) goMenu(); return; }
+  if (S.mode === 'brief') { if (ev.button === 0) briefClick(); return; }
+  if (S.mode === 'over') { const i = overlayHit(2); if (i === 0) overAction(); else if (i === 1) goMenu(); return; }
   if (S.mode === 'pause') {
     if (S.pauseScr === 'settings') { settingsClick(() => { S.pauseScr = null; }); return; }
-    const i = overlayHit(4); if (i === 0) S.mode = 'play'; else if (i === 1) { S.pauseScr = 'settings'; sfx('click'); } else if (i === 2) restart(); else if (i === 3) goMenu(); return;
+    if (S.pauseScr === 'saves') { slotsClick(true, () => { S.pauseScr = null; }); return; }
+    const i = overlayHit(5); if (i === 0) S.mode = 'play'; else if (i === 1) { S.pauseScr = 'saves'; S.slotMsg = ''; sfx('click'); } else if (i === 2) { S.pauseScr = 'settings'; sfx('click'); } else if (i === 3) { if (S.mission) startMission(S.mission.id); else restart(); } else if (i === 4) goMenu(); return;
   }
+  if (ev.button === 0 && mx < 132 && my >= 54 && my <= 88 && idleList().length) { selectIdle(); return; }
   if (ev.button === 2) {
     if (S.placing || S.cmd) { S.placing = null; S.cmd = null; S.wallA = null; return; }
     if (inMini(mx, my)) { issueSmart(miniToWorld(mx), miniToWorldY(my)); return; }
@@ -60,7 +63,7 @@ ui.addEventListener('mousedown', ev => {
     else issueWall([px, py]);
     return;
   }
-  if (S.placing === 'gate') { act({ k: 'gate', x: sx2w(mx), y: sy2w(my) }); S.placing = null; return; }
+  if (S.placing === 'gate') { act({ k: 'gate', x: sx2w(mx), y: sy2w(my), w: !!S.placeWood }); S.placing = null; return; }
   if (S.placing) { issueBuild(sx2w(mx), sy2w(my)); return; }
   if (S.cmd) {
     const sel = S.sel.filter(e => e.kind === 'u' && e.team === S.cur), p = wpos();
@@ -116,21 +119,31 @@ addEventListener('keydown', ev => {
   if (S.mode === 'menu') {
     const sc = menuScr();
     if (k === 'escape') { if (sc !== 'main') toMenu('main'); return; }
-    if (k === 'enter') { if (sc === 'main') toMenu('play'); else if (sc === 'play') startStory(); return; }
-    if (sc === 'play' && k >= '1' && k <= '3') CFG.gm = GM[+k - 1].id;
+    if (k === 'enter') { if (sc === 'main') toMenu('modes'); else if (sc === 'modes') toMenu('play'); else if (sc === 'play') { if (!skValid()) startStory(); } return; }
+    if ((sc === 'play' || sc === 'modes') && k >= '1' && k <= String(GM.length)) CFG.gm = GM[+k - 1].id;
     return;
   }
   if (S.mode === 'story') { if (k === 'escape') S.mode = 'play'; else if ((k === 'enter' || k === ' ') && !ev.repeat) { ev.preventDefault(); storyNext(); } return; }
-  if (S.mode === 'over') { if (k === 'enter') { if (S.online) backToRoom(); else restart(); } return; }
-  if ((k === 'escape' || k === 'p') && S.mode === 'pause' && S.pauseScr === 'settings') { S.pauseScr = null; sfx('click'); return; }
+  if (S.mode === 'over') { if (k === 'enter') overAction(); return; }
+  if (S.mode === 'brief') { if (k === 'enter' || k === ' ') { S.mode = 'play'; } return; }
+  if ((k === 'escape' || k === 'p') && S.mode === 'pause' && (S.pauseScr === 'settings' || S.pauseScr === 'saves')) { S.pauseScr = null; sfx('click'); return; }
   if (k === 'escape' || k === 'p') {
     if (S.placing || S.cmd) { S.placing = null; S.cmd = null; S.wallA = null; } else if (S.online) askLeave(); else S.mode = S.mode === 'pause' ? 'play' : 'pause';
     return;
   }
   if (S.mode !== 'play') return;
   if (k === ' ') { if (S.alert) { S.cam = clamp(S.alert.x - vw() / 2, 0, WORLD - vw()); S.camY = camToY(S.alert.y); } ev.preventDefault(); return; }
+  if (k === '.' && S.mode === 'play') { selectIdle(); return; }
+  { const m = S.mode === 'play' && /^Digit([1-9])$/.exec(ev.code || '');
+    if (m) {                                                    // grupos de control: Mayús o Ctrl + número guarda, número llama (doble pulsación centra)
+      const n = m[1]; S.groups = S.groups || {};
+      if (ev.shiftKey || ev.ctrlKey || ev.metaKey) { const ids = S.sel.filter(e => e.team === S.me).map(e => e.id); if (ids.length) { S.groups[n] = ids; msg('Grupo ' + n + ' guardado (' + ids.length + ')'); } ev.preventDefault(); return; }
+      const list = (S.groups[n] || []).map(id => S.units.find(u => u.id === id) || S.blds.find(b => b.id === id)).filter(e => e && e.hp > 0);
+      if (list.length) { setSel(list); if (S.grpT === n && S.time - S.grpAt < .4) { S.cam = clamp(list[0].x - vw() / 2, 0, WORLD - vw()); S.camY = camToY(list[0].y); } S.grpT = n; S.grpAt = S.time; }
+      return;
+    } }
   if (k === 'h') { const c = S.blds.find(b => b.team === S.cur && b.type === 'castle'); if (c) { S.cam = clamp(c.x - vw() / 2, 0, WORLD - vw()); S.camY = camToY(c.y); } return; }
-  if (k === 'b' && S.sel.filter(e => e.kind === 'u' && e.type !== 'villager').length > 1) { const i = FORMS.findIndex(x => x.id === S.formation); const nf = FORMS[(i + 1) % FORMS.length]; act({ k: 'form', f: nf.id }); msg('Formación: ' + nf.name); return; }
+  if (k === 'b' && S.sel.filter(e => e.kind === 'u' && !isCiv(e.type)).length > 1) { const i = FORMS.findIndex(x => x.id === S.formation); const nf = FORMS[(i + 1) % FORMS.length]; act({ k: 'form', f: nf.id }); msg('Formación: ' + nf.name); return; }
   for (const b of buttons()) if (b.k === k) { b.fn(); sfx('click'); return; }
 });
 addEventListener('keyup', ev => { keys[ev.key.toLowerCase()] = false; });

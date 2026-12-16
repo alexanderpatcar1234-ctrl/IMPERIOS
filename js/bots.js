@@ -7,7 +7,7 @@ function botPay(B, d) {
 }
 const BOT_SPOTS = [[130, 20], [-130, 20], [0, 150], [150, 150], [-150, 150], [250, 110], [-250, 110], [0, -130], [180, -140], [-180, -140], [300, 220], [-300, 220], [80, 260], [-80, 260]];
 function botBuild(B, type, castle, vils) {
-  const c = BCOST[type];
+  const wd = type === 'tower' && B.age < 2, c = bcost(type, wd);
   if (B.wood < c[0] || B.gold < c[1] || B.stone < c[2] || B.meat < c[3]) return false;
   const v = vils.find(e => !e.carry && !(e.ord && e.ord.t === 'build'));
   if (!v) return false;
@@ -15,7 +15,7 @@ function botBuild(B, type, castle, vils) {
     const x = castle.x + dx * B.side, y = castle.y + dy;
     if (!canPlace(type, x, y)) continue;
     B.wood -= c[0]; B.gold -= c[1]; B.stone -= c[2]; B.meat -= c[3];
-    const nb = mkB(type, B.team, x, y, false); 
+    const nb = mkB(type, B.team, x, y, false); if (wd) makeWood(nb);
     S.blds.push(nb); v.ord = { t: 'build', b: nb };
     return true;
   }
@@ -68,10 +68,27 @@ function runSingleBot(B, dt) {
     }
   } else if (used >= cap - 4 && count('cabin') < 4) botBuild(B, 'cabin', castle, vils);
   else if (!count('barracks')) botBuild(B, 'barracks', castle, vils);
+  else if (vils.length >= 6 && count('farm') < 2) botBuild(B, 'farm', castle, vils);
   else if (B.age >= 2 && !count('archery')) botBuild(B, 'archery', castle, vils);
   else if (B.age >= 2 && !count('stable')) botBuild(B, 'stable', castle, vils);
   else if (B.age >= 2 && S.time > 240 && !count('siege')) botBuild(B, 'siege', castle, vils);
+  else if (B.age >= 2 && S.time > 260 && !count('smith')) botBuild(B, 'smith', castle, vils);
+  else if (B.age >= 2 && S.time > 420 && !count('market')) botBuild(B, 'market', castle, vils);
   else if (S.time > 150 && count('tower') < 2) botBuild(B, 'tower', castle, vils);
+
+  // Herrería: mejora con lo que le sobra; mercado: cambia lo que le sobra por lo que le falta
+  const sm = myBlds.find(b => b.type === 'smith' && b.built);
+  if (sm && S.time > (B.upT || 0)) {
+    B.upT = S.time + 20;
+    const ks = ['atk', 'arm', 'rng', 'eco', 'sge'].filter(k => B.up[k] < Math.min(3, B.age) && (k !== 'sge' || army.some(e => isSiege(e.type)))).sort((a, b2) => B.up[a] - B.up[b2]);
+    for (const k of ks) { const c = BUP[k][B.up[k]]; if (B.wood >= c[0] + 120 && B.gold >= c[1] + 60 && !(up && saving)) { researchUp(sm, k); break; } }
+  }
+  const mk = myBlds.find(b => b.type === 'market' && b.built);
+  if (mk && S.time > (B.trT || 0)) {
+    B.trT = S.time + 15;
+    const R = ['wood', 'gold', 'stone', 'meat'].sort((a, b2) => B[b2] - B[a]);
+    if (B[R[0]] >= 450 && B[R[3]] < 80) tradeRes(mk, R[0], R[3]);
+  }
 
   // Avance de edad, pagando lo mismo que tú
   if (up && vils.length >= 8 && army.length >= 5 && B.wood >= up.cost[0] && B.gold >= up.cost[1] && B.stone >= up.cost[2]) {
@@ -97,12 +114,15 @@ function runSingleBot(B, dt) {
   }
 
   // Defensa de su base
-  const intruder = S.units.find(e => foe(e.team, B.team) && e.hp > 0 && Math.hypot(e.x - castle.x, e.y - castle.y) < 520);
+  const intruder = S.units.find(e => foe(e.team, B.team) && e.hp > 0 && (Math.hypot(e.x - castle.x, e.y - castle.y) < 520 || myBlds.some(b => Math.hypot(e.x - b.x, e.y - b.y) < 260)));
   if (intruder) {
-    for (const u of army) if (!u.ord) u.ord = { t: 'amove', x: intruder.x, y: intruder.y };
+    for (const u of army) if (!u.ord || u.ord.auto) u.ord = { t: 'amove', x: intruder.x, y: intruder.y };
+    B.atk = Math.max(B.atk, 20);      // si le atacan, pospone su propia ofensiva
     return;
   }
 
+  // Reagrupa a los soldados sueltos lejos de casa cuando no hay ofensiva
+  if (B.atk > 0) for (const u of army) if (!u.ord && Math.hypot(u.x - castle.x, u.y - castle.y) > 320) u.ord = { t: 'move', x: castle.x + 70 * B.side + rnd() * 40, y: castle.y + 40 + rnd() * 60 };
   // Ataque con las tropas que realmente ha entrenado
   const free = army.filter(e => !e.ord);
   const need = Math.min(16, 6 + B.raids * 3);
@@ -112,8 +132,15 @@ function runSingleBot(B, dt) {
       .sort((a, b) => Math.hypot(a.x - castle.x, a.y - castle.y) - Math.hypot(b.x - castle.x, b.y - castle.y));
     const tgt = targets[B.raids % targets.length];
     if (tgt) {
-      free.slice(0, free.length - 2).forEach((u, i) => u.ord = { t: 'amove', x: tgt.x + 60 + (i % 4) * 12, y: tgt.y + 14 + Math.floor(i / 4) * 10 });
-      B.raids++; B.atk = Math.round(120 * DIFF[S.diff].gap);
+      const tgt2 = targets.length > 1 && free.length >= 14 ? targets[(B.raids + 1) % targets.length] : null;   // segundo frente
+      const wallNear = (t) => S.blds.filter(b => b.hp > 0 && foe(b.team, B.team) && (b.type === 'wall' || b.type === 'gate' || b.type === 'tower') && Math.hypot(b.x - t.x, b.y - t.y) < 260)
+        .sort((a, b2) => Math.hypot(a.x - castle.x, a.y - castle.y) - Math.hypot(b2.x - castle.x, b2.y - castle.y))[0];
+      free.slice(0, free.length - 2).forEach((u, i) => {
+        const t = tgt2 && i % 3 === 2 ? tgt2 : tgt;
+        if (isSiege(u.type)) { const w = wallNear(t); u.ord = w ? { t: 'attack', e: w, back: null } : { t: 'amove', x: t.x + 60, y: t.y + 14 }; }
+        else u.ord = { t: 'amove', x: t.x + 60 + (i % 4) * 12, y: t.y + 14 + Math.floor(i / 4) * 10 };
+      });
+      B.raids++; B.atk = Math.round(120 * DIFF[B.bd || S.diff].gap);
       if (!foe(B.team, S.me)) msg(B.name + ' sale a atacar');
       else if (!foe(tgt.team, S.me)) msg('¡' + B.name + (tgt.team === S.me ? ' marcha hacia tu castillo!' : ' ataca a ' + S.pl[tgt.team].name + '!'));
     }
@@ -124,6 +151,7 @@ function botAI(dt) {
   for (const B of S.bots) runSingleBot(B, dt);
 }
 function cleanup() {
+  if (S.zw) { let more; do { more = false; for (const e of S.units) if (e.hp <= 0 && !e.zd && isZombie(e.type)) { e.zd = true; zombieDeath(e); more = true; } } while (more); }   // efectos al morir los zombis
   for (const e of S.units) if (e.hp <= 0) S.corpses.push({ type: e.type, team: e.team, x: e.x, y: e.y, face: e.face, t: 0 });
   S.units = S.units.filter(e => e.hp > 0);
   for (const b of S.blds) if (b.hp <= 0) {
@@ -216,6 +244,8 @@ function tick(dt) {
     }
   }
   botAI(dt);
+  missionTick();
+  if (S.zw) zombieTick(dt);
   if (S.gm === 'survival' && S.mode === 'play' && S.time >= SURVIVE) { S.mode = 'over'; S.result = 'win'; sfx('win'); }
   S.msgT = Math.max(0, S.msgT - dt);
   cleanup();

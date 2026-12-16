@@ -1,6 +1,6 @@
 'use strict';
 /* ---------------- órdenes del jugador ---------------- */
-const TRAIN = { castle: ['villager', 'spear'], barracks: ['sword', 'spear', 'swordsman', 'hoplite', 'general'], archery: ['archer', 'archer2', 'archer3', 'archer4'], stable: ['scout', 'cavalry', 'knight', 'lancer', 'cataphract'], siege: ['ram', 'catapult', 'trebuchet'] };
+const TRAIN = { mill: ['miller'], castle: ['villager', 'spear'], barracks: ['sword', 'spear', 'swordsman', 'hoplite', 'general'], archery: ['archer', 'archer2', 'archer3', 'archer4'], stable: ['scout', 'cavalry', 'knight', 'lancer', 'cataphract'], siege: ['ram', 'catapult', 'trebuchet'] };
 let net = null;                     // conexión con la sala (null = un jugador)
 function act(c) {
   c.sel = S.sel.map(e => e.id);
@@ -23,22 +23,40 @@ function run(p, c) {
   else if (c.k === 'stop') { for (const u of units) u.ord = null; }
   else if (c.k === 'train' && b && (TRAIN[b.type] || []).includes(c.u)) train(b, c.u);
   else if (c.k === 'age' && S.age < 3 && b && b.type === 'castle') ageBtn().fn();
+  else if (c.k === 'research' && b && ['atk', 'arm', 'rng', 'eco', 'sge'].includes(c.u)) researchUp(b, c.u);
+  else if (c.k === 'trade' && b && b.type === 'market') tradeRes(b, c.f, c.t);
   else if (c.k === 'ungar' && b) { for (const u of (b.gar || []).slice()) leaveWall(u); }
   else if (c.k === 'form' && FORMS.some(f => f.id === c.f)) S.formation = c.f;
-  else if (c.k === 'build' && num(c.x, c.y) && ['cabin', 'store', 'tower', 'barracks', 'archery', 'stable', 'siege'].includes(c.b)) { S.placing = c.b; placeBuilding(c.x, c.y); }
-  else if (c.k === 'wall' && Array.isArray(c.a) && Array.isArray(c.p) && num(...c.a, ...c.p) && Math.hypot(c.p[0] - c.a[0], c.p[1] - c.a[1]) < 1500) wallBuild(c.a, c.p, !!c.shift);
-  else if (c.k === 'gate' && num(c.x, c.y)) { S.placing = 'gate'; gatePlace(c.x, c.y); }
+  else if (c.k === 'build' && num(c.x, c.y) && ['farm', 'mill', 'cabin', 'store', 'tower', 'barracks', 'archery', 'stable', 'siege', 'smith', 'market'].includes(c.b)) { S.placing = c.b; placeBuilding(c.x, c.y, !!c.w); }
+  else if (c.k === 'wall' && Array.isArray(c.a) && Array.isArray(c.p) && num(...c.a, ...c.p) && Math.hypot(c.p[0] - c.a[0], c.p[1] - c.a[1]) < 1500) wallBuild(c.a, c.p, !!c.shift, !!c.w);
+  else if (c.k === 'cancel') cancelBuilds(S.sel.filter(e => e.kind === 'b' && !e.built && e.type !== 'castle'));
+  else if (c.k === 'gate' && num(c.x, c.y)) { S.placing = 'gate'; gatePlace(c.x, c.y, !!c.w); }
   S.cur = S.me;
   [S.sel, S.cmd, S.placing, S.wallA] = keep;
 }
+// Cancela obras sin terminar: devuelve los recursos de lo que falta construir (un tramo de muro arrastra a los vecinos sin terminar)
+function cancelBuilds(list) {
+  const set = new Set(list), isW = b => b.type === 'wall' || b.type === 'gate';
+  let grew = true;
+  while (grew) { grew = false; for (const b of S.blds) if (!b.built && b.hp > 0 && isW(b) && !set.has(b) && b.team === list[0]?.team)
+    for (const w of set) if (isW(w) && [[b.ax, b.ay, w.ax, w.ay], [b.ax, b.ay, w.bx, w.by], [b.bx, b.by, w.ax, w.ay], [b.bx, b.by, w.bx, w.by]].some(q => Math.hypot(q[0] - q[2], q[1] - q[3]) < 3)) { set.add(b); grew = true; break; } }
+  for (const b of set) {
+    const o = S.pl[b.team], c = bcost(b.type, b.wood) || [0, 0, 0, 0], k = 1 - (b.prog || 0);
+    if (o) { o.wood += Math.floor(c[0] * k); o.gold += Math.floor(c[1] * k); o.stone += Math.floor(c[2] * k); o.meat += Math.floor(c[3] * k); }
+    for (const u of S.units) if (u.ord && u.ord.b === b) u.ord = null;
+    b.hp = 0; b.selected = false;
+  }
+  S.blds = S.blds.filter(b => !set.has(b)); S.sel = S.sel.filter(e => !set.has(e));
+  if (set.size) { msg('Obra cancelada · recursos devueltos'); sfx('click'); }
+}
 function issueSmart(x, y) { const t = pick(x, y); act({ k: 'smart', x, y, t: t ? t.id : null }); }
-function issueWall(pt) { act({ k: 'wall', a: S.wallA, p: pt, shift: !!keys['shift'] }); S.wallA = pt; }
+function issueWall(pt) { act({ k: 'wall', a: S.wallA, p: pt, shift: !!keys['shift'], w: !!S.placeWood }); S.wallA = pt; }
 function issueBuild(x, y) {
-  const type = S.placing, c = BCOST[type];
+  const type = S.placing, c = bcost(type, S.placeWood);
   const [px, py] = snapWall(type, clamp(x, 60, WORLD - 60), clamp(y, B0 + 24, B1 - 4));
   if (!canPlace(type, px, py)) { msg('No se puede construir ahí (agua u obstáculo)'); return; }
   if (S.wood < c[0] || S.gold < c[1] || S.stone < c[2] || S.meat < c[3]) { msg('No tienes recursos suficientes'); return; }
-  act({ k: 'build', b: type, x, y }); S.placing = null; sfx('build');
+  act({ k: 'build', b: type, x, y, w: !!S.placeWood }); S.placing = null; sfx('build');
 }
 
 /* ---------------- multijugador: sala y red ---------------- */

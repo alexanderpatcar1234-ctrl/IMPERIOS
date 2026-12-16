@@ -5,10 +5,10 @@
    La interfaz se dibuja aparte a 1280x720.
    ============================================================ */
 const cv = document.getElementById('game'), ui = document.getElementById('ui'), wrap = document.getElementById('wrap');
-const g = cv.getContext('2d'), K = ui.getContext('2d');
+let g = cv.getContext('2d'); const K = ui.getContext('2d'), gMain = g;   // g es 'let' para poder dibujar el terreno en losetas
 const W = 640, H = 360, UW = 1280, UH = 720;
 cv.width = W * 2; cv.height = H * 2; cv.style.imageRendering = 'auto';
-g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'medium';   // 'high' es muy lento al dibujar cientos de sprites reducidos
 
 /* ---------------- dimensiones cuadradas del mundo ---------------- */
 const WORLD = 3200;            // Mapa cuadrado grande (3200x3200 px)

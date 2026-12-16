@@ -61,6 +61,48 @@ function nt(f, d, type, vol, o) {
     out.connect(g); route(g, 1, o); os.start(t); os.stop(t + d + .05);
   } catch (e) {}
 }
+
+// ---- piezas de sonido realista ----
+// Campana/metal: parciales inarmónicos (así suena el acero al chocar)
+function ring(f, d, vol, o) { o = o || {}; [[1, 1], [2.76, .55], [5.4, .3], [8.93, .15]].forEach(([m, a], i) => nt(f * m, d / (1 + i * .6), 'sine', vol * a, Object.assign({ a: .002 }, o))); }
+// Voz humana (gruñido, grito): diente de sierra pasado por dos formantes
+function voice(f, d, vol, o) {
+  if (!live()) return; o = o || {};
+  try {
+    const t = AC.currentTime + (o.at || 0), os = AC.createOscillator(); os.type = 'sawtooth';
+    os.frequency.setValueAtTime(f, t); os.frequency.exponentialRampToValueAtTime(Math.max(40, f * (o.end || .7)), t + d);
+    const g = AC.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(.0002, vol * sV), t + (o.a || .02)); g.gain.exponentialRampToValueAtTime(.0001, t + d);
+    for (const fr of [o.f1 || 700, o.f2 || 1150]) { const fl = AC.createBiquadFilter(); fl.type = 'bandpass'; fl.frequency.value = fr; fl.Q.value = 5; os.connect(fl); fl.connect(g); }
+    route(g, 1, o); os.start(t); os.stop(t + d + .05);
+  } catch (e) {}
+}
+const grunt = (vol, at) => voice(110 + Math.random() * 70, .16, vol, { f1: 650, f2: 1050, end: .75, at });
+const SPEARS = ['spear', 'hoplite', 'lancer', 'cataphract'];
+// qué suena al recibir un golpe según el arma y si el rival lleva escudo
+function hitName(e, from, ranged) {
+  if (e.kind === 'b') return 'hit_stone';
+  const shield = e.type === 'hoplite' || e.type === 'swordsman';
+  if (ranged) return shield && Math.random() < .5 ? 'hit_arrow_shield' : 'hit_arrow';
+  if (shield && Math.random() < .5) return 'hit_shield';
+  const ft = from && from.kind === 'u' ? from.type : '';
+  if (!ft || ft === 'villager') return 'hit_flesh';
+  if (SPEARS.includes(ft)) return 'hit_spear';
+  if (HORSES.includes(ft)) return Math.random() < .5 ? 'hit_spear' : 'hit_blade_flesh';
+  return e.type !== 'villager' && Math.random() < .45 ? 'hit_blade' : 'hit_blade_flesh';
+}
+const swingName = u => u && (SPEARS.includes(u.type) ? 'swing_spear' : u.type === 'villager' ? '' : 'swing_sword');
+// ambiente de batalla: choques, gritos y flechas lejanas mientras hay combate
+let ambNext = 0;
+function battleAmb() {
+  if (!live() || !S || S.mode !== 'play' || S.time - (S.combatT || -99) > 6) return;
+  const now = AC.currentTime; if (now < ambNext) return; ambNext = now + .16 + Math.random() * .38;
+  sV = .3; const r = Math.random();
+  if (r < .3) { ring(1100 + Math.random() * 900, .3, .03, { wet: .5 }); nz(.05, 'highpass', 3500, 2000, .06, { wet: .4 }); }
+  else if (r < .55) voice(110 + Math.random() * 60, .5, .04, { f1: 700, f2: 1150, end: 1.1, a: .1, wet: .5 });
+  else if (r < .8) { nz(.07, 'lowpass', 1400, 300, .1, { wet: .4 }); nt(150, .1, 'sine', .08, { slide: -60, wet: .3 }); }
+  else nz(.3, 'bandpass', 3000, 1000, .04, { q: 3, a: .06, wet: .5 });
+  sV = 1;
+}
 const tone = (f, d, type, v, slide) => nt(f, d, type || 'square', v || .05, { slide });
 
 // Qué tan fuerte se oye algo según dónde está respecto a la pantalla (fuera de la vista = silencio)
@@ -77,20 +119,43 @@ function sfx(n, x, y) {
   if (sfxLast[n] && now - sfxLast[n] < (n === 'die' ? 40 : 65)) return; sfxLast[n] = now;
   sV = v;
   switch (n) {
-    case 'hit_blade': nz(.07, 'highpass', 3200, 1600, .09); nt(1850, .16, 'triangle', .04, { slide: -300, wet: .2 }); nt(2780, .09, 'sine', .022); nt(120, .08, 'sine', .08, { slide: -50 }); break;
-    case 'hit_flesh': nz(.09, 'lowpass', 1000, 300, .11); nt(95, .1, 'sine', .09, { slide: -40 }); break;
-    case 'hit_stone': nz(.11, 'bandpass', 520, 200, .13, { q: 2 }); nt(70, .14, 'sine', .11, { slide: -25 }); break;
-    case 'hit_arrow': nz(.05, 'bandpass', 1500, 800, .08, { q: 2 }); nt(230, .06, 'triangle', .06, { slide: -90 }); break;
-    case 'die': nz(.2, 'lowpass', 700, 200, .09); nt(150, .25, 'sine', .07, { slide: -90 }); break;
-    case 'arrow': nt(260, .16, 'triangle', .045, { slide: -140 }); nz(.28, 'bandpass', 2600, 700, .055, { q: 3, at: .02 }); break;
-    case 'chop': nz(.05, 'lowpass', 1500, 400, .12); nt(195, .09, 'sine', .1, { slide: -90 }); break;
+    case 'hit_blade': { const f = 1300 + Math.random() * 700;                       // espada contra espada: choque metálico
+      nz(.05, 'highpass', 4200, 2200, .11); ring(f, .42, .04, { wet: .3 }); nz(.14, 'bandpass', 3200, 1300, .05, { q: 3, at: .012 }); nt(110, .07, 'sine', .08, { slide: -40 }); break; }
+    case 'hit_blade_flesh': nz(.05, 'highpass', 2800, 1200, .09); nz(.11, 'lowpass', 1000, 250, .12, { at: .02 }); nt(92, .1, 'sine', .09, { slide: -40 }); if (Math.random() < .35) grunt(.045, .04); break;
+    case 'hit_spear': nz(.035, 'bandpass', 2200, 900, .08, { q: 2 }); nz(.1, 'lowpass', 750, 200, .13, { at: .02 }); nt(135, .11, 'sine', .1, { slide: -65 }); if (Math.random() < .4) grunt(.05, .03); break;
+    case 'hit_shield': nz(.07, 'lowpass', 1500, 300, .15); nt(165, .13, 'sine', .13, { slide: -75 }); nt(98, .1, 'triangle', .08); ring(880 + Math.random() * 200, .16, .018); nz(.05, 'highpass', 2500, 1500, .04); break;
+    case 'hit_flesh': nz(.09, 'lowpass', 1000, 300, .11); nt(95, .1, 'sine', .09, { slide: -40 }); if (Math.random() < .3) grunt(.04, .02); break;
+    case 'hit_stone': nz(.12, 'bandpass', 520, 200, .13, { q: 2 }); nt(70, .15, 'sine', .12, { slide: -25 }); nz(.05, 'highpass', 2200, 1200, .04); break;
+    case 'hit_arrow': nt(215, .07, 'triangle', .07, { slide: -100 }); nz(.05, 'bandpass', 1700, 700, .08, { q: 2 }); nz(.08, 'lowpass', 800, 250, .06, { at: .015 }); break;
+    case 'hit_arrow_shield': nt(320, .05, 'square', .035, { slide: -140 }); nz(.06, 'lowpass', 1800, 450, .11); nt(140, .08, 'sine', .08, { slide: -50 }); break;
+    case 'die': { const f = 150 + Math.random() * 50;
+      voice(f, .42, .09, { f1: 620, f2: 1000, end: .45, a: .03 }); nz(.12, 'lowpass', 600, 150, .06, { at: .3 }); nt(68, .16, 'sine', .1, { slide: -25, at: .3 }); break; }
+    case 'swing_sword': nz(.2, 'bandpass', 600, 2400, .06, { q: 1.4, a: .09 }); break;
+    case 'swing_spear': nz(.13, 'highpass', 1300, 3800, .045, { a: .06 }); nz(.1, 'bandpass', 900, 1800, .03, { q: 2, a: .05 }); break;
+    case 'bow': case 'arrow':                                                                // cuerda del arco + silbido de la flecha
+      nt(185 + Math.random() * 25, .2, 'triangle', .075, { slide: -125 }); nt(370, .11, 'sine', .028, { slide: -190 }); nz(.04, 'highpass', 3200, 1600, .07);
+      nz(.34, 'bandpass', 3400, 1100, .05, { q: 3, a: .06, at: .03 }); break;
+    case 'chop': nz(.05, 'lowpass', 1500, 400, .12); nt(195, .09, 'sine', .1, { slide: -90 }); nz(.06, 'highpass', 2500, 1500, .03, { at: .01 }); break;
     case 'pick': nt(2300, .13, 'triangle', .035, { slide: -500 }); nz(.06, 'highpass', 2600, 1500, .06); nt(140, .05, 'square', .035); break;
     case 'build': nz(.04, 'bandpass', 900, 600, .09); nt(540, .06, 'square', .025, { slide: -220 }); nt(130, .08, 'sine', .07, { slide: -40, at: .0 }); break;
-    case 'gallop': for (let i = 0; i < 4; i++) { nt(95, .07, 'sine', .09, { slide: -30, at: i * .11 }); nz(.05, 'lowpass', 600, 250, .05, { at: i * .11 }); } break;
-    case 'ram': nz(.16, 'lowpass', 400, 90, .2); nt(62, .3, 'sine', .22, { slide: -30 }); nz(.08, 'bandpass', 900, 300, .1, { q: 2 }); break;
-    case 'catapult': nz(.22, 'bandpass', 500, 180, .08, { q: 2 }); nt(90, .25, 'triangle', .08, { slide: 60 }); nz(.3, 'bandpass', 1500, 300, .05, { q: 2, at: .08 }); break;
-    case 'boom': nz(.35, 'lowpass', 500, 60, .24); nt(55, .4, 'sine', .22, { slide: -25 }); nz(.12, 'highpass', 2000, 900, .05); break;
+    case 'gallop': for (let i = 0; i < 5; i++) { const at = i * .095 + (i % 2) * .02; nt(85 + (i % 2) * 14, .07, 'sine', .1, { slide: -28, at }); nz(.05, 'bandpass', 700, 300, .07, { q: 1.5, at }); }
+      if (Math.random() < .35) nt(620, .5, 'sawtooth', .014, { slide: 260, lp: 1700, a: .08, vib: 1, at: .1, wet: .3 }); break;
+    case 'ram': nt(55, .5, 'sine', .27, { slide: -22 }); nz(.22, 'lowpass', 500, 80, .23); nz(.13, 'bandpass', 1200, 300, .1, { q: 2 }); nt(82, .35, 'sawtooth', .03, { lp: 300, slide: -25, at: .04 }); break;
+    case 'catapult':                                                                         // crujido de la madera, tensión, disparo y piedra silbando
+      nt(62, .55, 'sawtooth', .05, { slide: 28, lp: 380, a: .2, vib: 1 }); nz(.5, 'bandpass', 280, 760, .06, { q: 7, a: .25 });
+      nt(52, .3, 'sine', .27, { slide: -22, at: .5 }); nz(.12, 'lowpass', 950, 180, .22, { at: .5 }); nz(.06, 'highpass', 2500, 1200, .08, { at: .5 });
+      nz(.9, 'bandpass', 1100, 260, .05, { q: 1.6, at: .55, a: .15 }); break;
+    case 'boom':                                                                             // impacto de roca: estruendo, grieta y escombros
+      nz(.55, 'lowpass', 750, 45, .3); nt(46, .65, 'sine', .3, { slide: -20, wet: .2 }); nz(.16, 'bandpass', 1900, 380, .13, { q: 1.4 });
+      for (let i = 0; i < 5; i++) nz(.08, 'bandpass', 1000 + Math.random() * 1500, 450, .04, { at: .1 + i * .07 + Math.random() * .04, q: 2 }); break;
+    case 'charge': nt(196, .5, 'sawtooth', .04, { lp: 1100, slide: 70, a: .08, wet: .3 }); nt(294, .6, 'sawtooth', .033, { lp: 1300, slide: 40, a: .1, at: .12, wet: .3 });
+      for (let i = 0; i < 4; i++) voice(120 + i * 17 + Math.random() * 15, .6, .035, { f1: 700, f2: 1150, end: 1.2, a: .1, at: .1 + i * .03, wet: .3 }); break;
     case 'click': nt(620, .04, 'triangle', .035); break;
+    case 'zhorn': nt(82, 1.9, 'sawtooth', .06, { lp: 420, a: .25, vib: 1, wet: .45 }); nt(123, 1.7, 'sawtooth', .045, { lp: 500, a: .3, vib: 1, wet: .45, at: .18 }); nz(1.4, 'lowpass', 300, 80, .09); break;
+    case 'zgroan': nt(70 + Math.random() * 25, .42, 'sawtooth', .035, { lp: 280, slide: -28 }); nz(.18, 'bandpass', 420, 160, .05, { q: 1.5 }); break;
+    case 'zscream': nt(880, .7, 'sawtooth', .04, { lp: 2400, slide: 520, vib: 1 }); nt(1320, .55, 'square', .02, { lp: 2600, slide: 300, at: .05 }); nz(.5, 'highpass', 2200, 1200, .05); break;
+    case 'zspit': nz(.09, 'bandpass', 1100, 350, .07, { q: 2 }); nt(320, .12, 'sine', .05, { slide: -170 }); break;
+    case 'atkcmd': nt(196, .14, 'sawtooth', .04, { lp: 1200, slide: 60 }); nt(294, .22, 'sawtooth', .035, { lp: 1400, slide: 30, at: .08 }); for (let i = 0; i < 3; i++) voice(125 + i * 20 + Math.random() * 15, .4, .03, { f1: 700, f2: 1150, end: 1.15, a: .07, at: .05 + i * .03, wet: .25 }); break;
     case 'done': nt(784, .6, 'sine', .055, { wet: .5 }); nt(1175, .5, 'sine', .028, { wet: .5, at: .09 }); nt(1568, .45, 'sine', .016, { wet: .5, at: .18 }); break;
     case 'alert': nt(110, 1, 'sawtooth', .06, { lp: 700, a: .12, vib: 1, wet: .35 }); nt(165, 1, 'sawtooth', .04, { lp: 700, a: .14, vib: 1, wet: .35 }); break;
     case 'win': [[392, 0], [523, .22], [659, .44], [784, .7]].forEach(([f, at], i) => { nt(f, i === 3 ? 1.4 : .35, 'sawtooth', .06, { lp: 1400, a: .03, at, wet: .35 }); nt(f / 2, i === 3 ? 1.4 : .35, 'triangle', .05, { at }); }); break;
@@ -108,6 +173,7 @@ function pad(f, t0, d) {
 }
 function drum(t0, f, v) { nt(f, .35, 'sine', v, { slide: -f * .55, a: .003, at: t0 - AC.currentTime, bus: musicBus, wet: .25 }); nz(.12, 'lowpass', 500, 150, v * .5, { at: t0 - AC.currentTime, bus: musicBus }); }
 function musicStep() {
+  battleAmb();
   if (typeof musicaActiva === 'function' && musicaActiva()) return;   // hay música propia (js/musica.js): no suena la generada
   if (!live() || !musicOn || !S || S.mode !== 'play') { musicNext = 0; return; }
   const now = AC.currentTime; if (musicNext < now) musicNext = now + .15;

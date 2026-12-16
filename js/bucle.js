@@ -26,7 +26,7 @@ function frameStep(ts) {
   drawWorld(); drawUI();
   fpsT.push(ts); while (fpsT.length && ts - fpsT[0] > 1000) fpsT.shift();
   if (SET.fps && S.mode !== 'story') { K.save(); K.font = 'bold 16px Georgia, serif'; K.textAlign = 'right'; K.fillStyle = 'rgba(0,0,0,.55)'; K.fillRect(UW - 92, 60, 84, 24); K.fillStyle = '#7fe08a'; K.fillText(fpsT.length + ' FPS', UW - 16, 78); K.restore(); }
-  const wrapCur = S.placing || S.cmd ? 'crosshair' : (S.mode === 'menu' && menuHover) ? 'pointer' : 'default';
+  const wrapCur = S.cmd === 'amove' || (S.mode === 'play' && !S.placing && !S.cmd && S.hovFoe) ? ATK_CUR : S.placing || S.cmd ? 'crosshair' : (S.mode === 'menu' && menuHover) ? 'pointer' : 'default';
   if (wrap.style.cursor !== wrapCur) wrap.style.cursor = wrapCur;
 }
 // Arte pintado desactivado: el juego usa su propio estilo dibujado con código (poner USE_ART = true para volver a usarlo)
@@ -34,3 +34,5 @@ const USE_ART = false;
 if (USE_ART && window.ART) loadArt();
 S = null; newGame('menu');
 requestAnimationFrame(frameLoop);
+// Cursor de espadas cruzadas: aparece al apuntar a un enemigo con unidades seleccionadas (clic derecho = atacar)
+const ATK_CUR = 'url("data:image/svg+xml,' + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><g fill='none' stroke-linecap='round'><path d='M5 5L24 24M27 5L8 24M17 25L25 17M7 17L15 25' stroke='#000' stroke-width='4.6'/><path d='M5 5L24 24M27 5L8 24' stroke='#ff4a38' stroke-width='2.6'/><path d='M17 25L25 17M7 17L15 25' stroke='#ffd9a0' stroke-width='2'/></g><circle cx='26' cy='26' r='2.4' fill='#ffd34a' stroke='#000' stroke-width='1'/><circle cx='6' cy='26' r='2.4' fill='#ffd34a' stroke='#000' stroke-width='1'/></svg>") + '") 16 16, crosshair';
